@@ -317,3 +317,467 @@
         msg: |
           === opatch lsinventory -detail (WCC Oracle Home) ===
           {{ wcc_opatch_lsinventory.stdout }}
+
+- name: Stop WCC managed server using boot.properties
+  become: true
+  block:
+    - name: Check boot.properties exists for managed server
+      ansible.builtin.stat:
+        path: "{{ wcc_domain_home }}/servers/{{ wcc_managed_server | default('UCM_server1') }}/security/boot.properties"
+      register: managed_boot_props
+      failed_when: false
+
+    - name: Check managed server process before stop
+      ansible.builtin.shell: |
+        pgrep -a -f "[w]eblogic.Server" | grep -F "{{ wcc_domain_home }}" | grep -F "Dweblogic.Name={{ wcc_managed_server | default('UCM_server1') }}"
+      register: managed_proc_before
+      changed_when: false
+      failed_when: false
+
+    - name: Print pre-stop status
+      ansible.builtin.debug:
+        msg: |
+          === Managed Server Pre-Stop Status ===
+          Server          : {{ wcc_managed_server | default('UCM_server1') }}
+          boot.properties : {{ 'EXISTS' if managed_boot_props.stat.exists | default(false) else 'MISSING' }}
+          Process         : {{ 'RUNNING (PID: ' + managed_proc_before.stdout.split()[0] + ')' if managed_proc_before.rc == 0 and managed_proc_before.stdout else 'NOT RUNNING' }}
+
+    - name: Stop managed server via stopManagedWebLogic.sh
+      ansible.builtin.shell: |
+        {{ wcc_domain_home }}/bin/stopManagedWebLogic.sh \
+          {{ wcc_managed_server | default('UCM_server1') }} \
+          t3://{{ ansible_hostname }}:{{ wcc_admin_port | default('7001') }} 2>&1
+      args:
+        executable: /bin/bash
+        chdir: "{{ wcc_domain_home }}/bin"
+      become_user: "{{ oracle_user | default('oracle') }}"
+      become_flags: "-i"
+      register: managed_stop_output
+      changed_when: true
+      failed_when: false
+      when:
+        - managed_boot_props.stat.exists | default(false)
+        - managed_proc_before.rc == 0
+
+    - name: Print managed server stop output
+      ansible.builtin.debug:
+        msg: |
+          === stopManagedWebLogic.sh Output ===
+          {{ managed_stop_output.stdout | default('') }}
+          {{ managed_stop_output.stderr | default('') }}
+      when: managed_proc_before.rc == 0
+
+    - name: Wait for managed server process to exit
+      ansible.builtin.shell: |
+        pgrep -a -f "[w]eblogic.Server" | grep -F "{{ wcc_domain_home }}" | grep -F "Dweblogic.Name={{ wcc_managed_server | default('UCM_server1') }}"
+      register: managed_proc_check
+      changed_when: false
+      failed_when: false
+      retries: 12
+      delay: 10
+      until: managed_proc_check.rc != 0
+      when: managed_proc_before.rc == 0
+
+    - name: Force kill managed server if still running
+      ansible.builtin.shell: |
+        pgrep -a -f "[w]eblogic.Server" | grep -F "{{ wcc_domain_home }}" | \
+          grep -F "Dweblogic.Name={{ wcc_managed_server | default('UCM_server1') }}" | \
+          awk '{print $1}' | xargs -r kill -9
+      register: managed_kill_output
+      changed_when: managed_kill_output.rc == 0
+      failed_when: false
+      when: managed_proc_before.rc == 0 and managed_proc_check.rc | default(1) == 0
+
+    - name: Print managed server stop result
+      ansible.builtin.debug:
+        msg: |
+          === Managed Server Stop Result ===
+          Server      : {{ wcc_managed_server | default('UCM_server1') }}
+          Was running : {{ 'YES' if managed_proc_before.rc == 0 else 'NO - already stopped' }}
+          Status      : {{ 'STOPPED' if managed_proc_check.rc | default(1) != 0 else 'KILLED (force)' if managed_kill_output is defined and managed_kill_output.rc == 0 else 'UNKNOWN' }}
+
+- name: Stop WCC AdminServer
+  become: true
+  block:
+    - name: Check boot.properties exists for AdminServer
+      ansible.builtin.stat:
+        path: "{{ wcc_domain_home }}/servers/{{ wcc_admin_server | default('AdminServer') }}/security/boot.properties"
+      register: admin_boot_props
+      failed_when: false
+
+    - name: Check AdminServer process before stop
+      ansible.builtin.shell: |
+        pgrep -a -f "[w]eblogic.Server" | grep -F "{{ wcc_domain_home }}" | grep -F "Dweblogic.Name={{ wcc_admin_server | default('AdminServer') }}"
+      register: admin_proc_before
+      changed_when: false
+      failed_when: false
+
+    - name: Print AdminServer pre-stop status
+      ansible.builtin.debug:
+        msg: |
+          === AdminServer Pre-Stop Status ===
+          Server          : {{ wcc_admin_server | default('AdminServer') }}
+          boot.properties : {{ 'EXISTS' if admin_boot_props.stat.exists | default(false) else 'MISSING' }}
+          Process         : {{ 'RUNNING (PID: ' + admin_proc_before.stdout.split()[0] + ')' if admin_proc_before.rc == 0 and admin_proc_before.stdout else 'NOT RUNNING' }}
+
+    - name: Stop AdminServer via stopWebLogic.sh
+      ansible.builtin.shell: |
+        {{ wcc_domain_home }}/bin/stopWebLogic.sh 2>&1
+      args:
+        executable: /bin/bash
+        chdir: "{{ wcc_domain_home }}/bin"
+      become_user: "{{ oracle_user | default('oracle') }}"
+      become_flags: "-i"
+      register: admin_stop_output
+      changed_when: true
+      failed_when: false
+      when:
+        - admin_boot_props.stat.exists | default(false)
+        - admin_proc_before.rc == 0
+
+    - name: Print AdminServer stop output
+      ansible.builtin.debug:
+        msg: |
+          === stopWebLogic.sh Output ===
+          {{ admin_stop_output.stdout | default('') }}
+          {{ admin_stop_output.stderr | default('') }}
+      when: admin_proc_before.rc == 0
+
+    - name: Wait for AdminServer process to exit
+      ansible.builtin.shell: |
+        pgrep -a -f "[w]eblogic.Server" | grep -F "{{ wcc_domain_home }}" | grep -F "Dweblogic.Name={{ wcc_admin_server | default('AdminServer') }}"
+      register: admin_proc_check
+      changed_when: false
+      failed_when: false
+      retries: 12
+      delay: 10
+      until: admin_proc_check.rc != 0
+      when: admin_proc_before.rc == 0
+
+    - name: Force kill AdminServer if still running
+      ansible.builtin.shell: |
+        pgrep -a -f "[w]eblogic.Server" | grep -F "{{ wcc_domain_home }}" | \
+          grep -F "Dweblogic.Name={{ wcc_admin_server | default('AdminServer') }}" | \
+          awk '{print $1}' | xargs -r kill -9
+      register: admin_kill_output
+      changed_when: admin_kill_output.rc == 0
+      failed_when: false
+      when: admin_proc_before.rc == 0 and admin_proc_check.rc | default(1) == 0
+
+    - name: Print AdminServer stop result
+      ansible.builtin.debug:
+        msg: |
+          === AdminServer Stop Result ===
+          Server      : {{ wcc_admin_server | default('AdminServer') }}
+          Was running : {{ 'YES' if admin_proc_before.rc == 0 else 'NO - already stopped' }}
+          Status      : {{ 'STOPPED' if admin_proc_check.rc | default(1) != 0 else 'KILLED (force)' if admin_kill_output is defined and admin_kill_output.rc == 0 else 'UNKNOWN' }}
+
+- name: Stop WCC NodeManager
+  become: true
+  block:
+    - name: Check NodeManager process before stop
+      ansible.builtin.shell: |
+        pgrep -a -f "[w]eblogic.NodeManager" | grep -F "{{ wcc_domain_home }}"
+      register: wcc_nm_proc_before
+      changed_when: false
+      failed_when: false
+
+    - name: Print NodeManager pre-stop status
+      ansible.builtin.debug:
+        msg: |
+          === NodeManager Pre-Stop Status ===
+          Domain Home : {{ wcc_domain_home }}
+          Process     : {{ 'RUNNING (PID: ' + wcc_nm_proc_before.stdout.split()[0] + ')' if wcc_nm_proc_before.rc == 0 and wcc_nm_proc_before.stdout else 'NOT RUNNING' }}
+
+    - name: Stop NodeManager via stopNodeManager.sh
+      ansible.builtin.shell: |
+        {{ wcc_domain_home }}/bin/stopNodeManager.sh 2>&1
+      args:
+        executable: /bin/bash
+        chdir: "{{ wcc_domain_home }}/bin"
+      become_user: "{{ oracle_user | default('oracle') }}"
+      become_flags: "-i"
+      register: wcc_nm_stop_output
+      changed_when: true
+      failed_when: false
+      when: wcc_nm_proc_before.rc == 0
+
+    - name: Print NodeManager stop output
+      ansible.builtin.debug:
+        msg: |
+          === stopNodeManager.sh Output ===
+          {{ wcc_nm_stop_output.stdout | default('') }}
+          {{ wcc_nm_stop_output.stderr | default('') }}
+      when: wcc_nm_proc_before.rc == 0
+
+    - name: Wait for NodeManager process to exit
+      ansible.builtin.shell: |
+        pgrep -a -f "[w]eblogic.NodeManager" | grep -F "{{ wcc_domain_home }}"
+      register: wcc_nm_proc_check
+      changed_when: false
+      failed_when: false
+      retries: 6
+      delay: 5
+      until: wcc_nm_proc_check.rc != 0
+      when: wcc_nm_proc_before.rc == 0
+
+    - name: Force kill NodeManager if still running
+      ansible.builtin.shell: |
+        pgrep -a -f "[w]eblogic.NodeManager" | grep -F "{{ wcc_domain_home }}" | \
+          awk '{print $1}' | xargs -r kill -9
+      register: wcc_nm_kill_output
+      changed_when: wcc_nm_kill_output.rc == 0
+      failed_when: false
+      when: wcc_nm_proc_before.rc == 0 and wcc_nm_proc_check.rc | default(1) == 0
+
+    - name: Print NodeManager stop result
+      ansible.builtin.debug:
+        msg: |
+          === NodeManager Stop Result ===
+          Was running : {{ 'YES' if wcc_nm_proc_before.rc == 0 else 'NO - already stopped' }}
+          Status      : {{ 'STOPPED' if wcc_nm_proc_check.rc | default(1) != 0 else 'KILLED (force)' if wcc_nm_kill_output is defined and wcc_nm_kill_output.rc == 0 else 'UNKNOWN' }}
+
+- name: Start WCC NodeManager
+  become: true
+  block:
+    - name: Check NodeManager process before start
+      ansible.builtin.shell: |
+        pgrep -a -f "[w]eblogic.NodeManager" | grep -F "{{ wcc_domain_home }}"
+      register: wcc_nm_start_before
+      changed_when: false
+      failed_when: false
+
+    - name: Start NodeManager in the background
+      ansible.builtin.shell: |
+        nohup {{ wcc_domain_home }}/bin/startNodeManager.sh \
+          >> {{ wcc_domain_home }}/nodemanager/nodemanager.out \
+          2>&1 < /dev/null &
+        echo "NodeManager launched with PID: $!"
+      args:
+        executable: /bin/bash
+        chdir: "{{ wcc_domain_home }}/bin"
+      become_user: "{{ oracle_user | default('oracle') }}"
+      become_flags: "-i"
+      register: wcc_nm_start_output
+      changed_when: true
+      when: wcc_nm_start_before.rc != 0
+
+    - name: Print NodeManager launch output
+      ansible.builtin.debug:
+        msg: |
+          === NodeManager Launch Output ===
+          {{ wcc_nm_start_output.stdout | default('Already running - skipped') }}
+
+    - name: Wait for NodeManager to become ready
+      ansible.builtin.wait_for:
+        path: "{{ wcc_domain_home }}/nodemanager/nodemanager.log"
+        search_regex: "Node Manager started"
+        timeout: 60
+        delay: 5
+      failed_when: false
+      when: wcc_nm_start_before.rc != 0
+
+    - name: Verify NodeManager process after start
+      ansible.builtin.shell: |
+        pgrep -a -f "[w]eblogic.NodeManager" | grep -F "{{ wcc_domain_home }}"
+      register: wcc_nm_start_after
+      changed_when: false
+      failed_when: false
+
+    - name: Print NodeManager start result
+      ansible.builtin.debug:
+        msg: |
+          === NodeManager Start Result ===
+          Status : {{ 'RUNNING (PID: ' + wcc_nm_start_after.stdout.split()[0] + ')' if wcc_nm_start_after.rc == 0 and wcc_nm_start_after.stdout else 'FAILED - check nodemanager.out' }}
+          Log    : {{ wcc_domain_home }}/nodemanager/nodemanager.out
+
+- name: Start WCC AdminServer
+  become: true
+  block:
+    - name: Check AdminServer process before start
+      ansible.builtin.shell: |
+        pgrep -a -f "[w]eblogic.Server" | grep -F "{{ wcc_domain_home }}" | grep -F "Dweblogic.Name={{ wcc_admin_server | default('AdminServer') }}"
+      register: wcc_admin_start_before
+      changed_when: false
+      failed_when: false
+
+    - name: Start AdminServer in the background
+      ansible.builtin.shell: |
+        nohup {{ wcc_domain_home }}/bin/startWebLogic.sh \
+          >> {{ wcc_domain_home }}/servers/{{ wcc_admin_server | default('AdminServer') }}/logs/{{ wcc_admin_server | default('AdminServer') }}.out \
+          2>&1 < /dev/null &
+        echo "AdminServer launched with PID: $!"
+      args:
+        executable: /bin/bash
+        chdir: "{{ wcc_domain_home }}/bin"
+      become_user: "{{ oracle_user | default('oracle') }}"
+      become_flags: "-i"
+      register: wcc_admin_start_output
+      changed_when: true
+      when: wcc_admin_start_before.rc != 0
+
+    - name: Print AdminServer launch output
+      ansible.builtin.debug:
+        msg: |
+          === AdminServer Launch Output ===
+          {{ wcc_admin_start_output.stdout | default('Already running - skipped') }}
+
+    - name: Wait for AdminServer to become ready
+      ansible.builtin.wait_for:
+        path: "{{ wcc_domain_home }}/servers/{{ wcc_admin_server | default('AdminServer') }}/logs/{{ wcc_admin_server | default('AdminServer') }}.log"
+        search_regex: "Server state changed to RUNNING"
+        timeout: 180
+        delay: 10
+      failed_when: false
+      when: wcc_admin_start_before.rc != 0
+
+    - name: Verify AdminServer process after start
+      ansible.builtin.shell: |
+        pgrep -a -f "[w]eblogic.Server" | grep -F "{{ wcc_domain_home }}" | grep -F "Dweblogic.Name={{ wcc_admin_server | default('AdminServer') }}"
+      register: wcc_admin_start_after
+      changed_when: false
+      failed_when: false
+
+    - name: Print AdminServer start result
+      ansible.builtin.debug:
+        msg: |
+          === AdminServer Start Result ===
+          Status : {{ 'RUNNING (PID: ' + wcc_admin_start_after.stdout.split()[0] + ')' if wcc_admin_start_after.rc == 0 and wcc_admin_start_after.stdout else 'FAILED - check AdminServer.out' }}
+          Log    : {{ wcc_domain_home }}/servers/{{ wcc_admin_server | default('AdminServer') }}/logs/{{ wcc_admin_server | default('AdminServer') }}.out
+
+- name: Start WCC managed server
+  become: true
+  block:
+    - name: Check managed server process before start
+      ansible.builtin.shell: |
+        pgrep -a -f "[w]eblogic.Server" | grep -F "{{ wcc_domain_home }}" | grep -F "Dweblogic.Name={{ wcc_managed_server | default('UCM_server1') }}"
+      register: wcc_ms_start_before
+      changed_when: false
+      failed_when: false
+
+    - name: Start managed server in the background
+      ansible.builtin.shell: |
+        nohup {{ wcc_domain_home }}/bin/startManagedWebLogic.sh \
+          {{ wcc_managed_server | default('UCM_server1') }} \
+          t3://{{ ansible_hostname }}:{{ wcc_admin_port | default('7001') }} \
+          >> {{ wcc_domain_home }}/servers/{{ wcc_managed_server | default('UCM_server1') }}/logs/{{ wcc_managed_server | default('UCM_server1') }}.out \
+          2>&1 < /dev/null &
+        echo "Managed server launched with PID: $!"
+      args:
+        executable: /bin/bash
+        chdir: "{{ wcc_domain_home }}/bin"
+      become_user: "{{ oracle_user | default('oracle') }}"
+      become_flags: "-i"
+      register: wcc_ms_start_output
+      changed_when: true
+      when: wcc_ms_start_before.rc != 0
+
+    - name: Print managed server launch output
+      ansible.builtin.debug:
+        msg: |
+          === Managed Server Launch Output ===
+          {{ wcc_ms_start_output.stdout | default('Already running - skipped') }}
+
+    - name: Wait for managed server to become ready
+      ansible.builtin.wait_for:
+        path: "{{ wcc_domain_home }}/servers/{{ wcc_managed_server | default('UCM_server1') }}/logs/{{ wcc_managed_server | default('UCM_server1') }}.log"
+        search_regex: "Server state changed to RUNNING"
+        timeout: 300
+        delay: 15
+      failed_when: false
+      when: wcc_ms_start_before.rc != 0
+
+    - name: Verify managed server process after start
+      ansible.builtin.shell: |
+        pgrep -a -f "[w]eblogic.Server" | grep -F "{{ wcc_domain_home }}" | grep -F "Dweblogic.Name={{ wcc_managed_server | default('UCM_server1') }}"
+      register: wcc_ms_start_after
+      changed_when: false
+      failed_when: false
+
+    - name: Print managed server start result
+      ansible.builtin.debug:
+        msg: |
+          === Managed Server Start Result ===
+          Server : {{ wcc_managed_server | default('UCM_server1') }}
+          Status : {{ 'RUNNING (PID: ' + wcc_ms_start_after.stdout.split()[0] + ')' if wcc_ms_start_after.rc == 0 and wcc_ms_start_after.stdout else 'FAILED - check managed server .out log' }}
+          Log    : {{ wcc_domain_home }}/servers/{{ wcc_managed_server | default('UCM_server1') }}/logs/{{ wcc_managed_server | default('UCM_server1') }}.out
+
+- name: Check WCC AdminServer port
+  become: true
+  block:
+    - name: Read AdminServer port from config.xml
+      ansible.builtin.shell: |
+        python3 - <<'EOF'
+        import re
+        with open("{{ wcc_domain_home }}/config/config.xml") as f:
+            content = f.read()
+        admin_block = re.search(r'<server\b[^>]*>.*?<name>AdminServer</name>.*?</server>', content, re.DOTALL)
+        if admin_block:
+            port = re.search(r'<listen-port>(\d+)</listen-port>', admin_block.group())
+            print(port.group(1) if port else '7001')
+        else:
+            print('7001')
+        EOF
+      register: wcc_admin_port_from_config
+      changed_when: false
+      failed_when: false
+
+    - name: Set AdminServer port fact from config.xml
+      ansible.builtin.set_fact:
+        wcc_admin_port: "{{ wcc_admin_port_from_config.stdout | trim }}"
+      when: wcc_admin_port_from_config.rc == 0 and wcc_admin_port_from_config.stdout | default('') | length > 0
+
+    - name: Print AdminServer port from config.xml
+      ansible.builtin.debug:
+        msg: |
+          === AdminServer Port (from config.xml) ===
+          Port : {{ wcc_admin_port | default('7001') }}
+
+    - name: Check AdminServer port listening via ss
+      ansible.builtin.shell: |
+        ss -tlnp | grep ":{{ wcc_admin_port | default('7001') }}"
+      register: admin_port_ss
+      changed_when: false
+      failed_when: false
+
+    - name: Check AdminServer port listening via netstat (fallback)
+      ansible.builtin.shell: |
+        netstat -tlnp 2>/dev/null | grep ":{{ wcc_admin_port | default('7001') }}"
+      register: admin_port_netstat
+      changed_when: false
+      failed_when: false
+      when: admin_port_ss.rc != 0
+
+    - name: Test AdminServer port connectivity
+      ansible.builtin.wait_for:
+        host: "{{ ansible_hostname }}"
+        port: "{{ wcc_admin_port | default('7001') }}"
+        timeout: 10
+        state: started
+      register: admin_port_connect
+      failed_when: false
+
+    - name: Check which process owns the AdminServer port
+      ansible.builtin.shell: |
+        ss -tlnp | grep ":{{ wcc_admin_port | default('7001') }}" | \
+          grep -oP 'pid=\K[0-9]+' | xargs -r -I{} cat /proc/{}/cmdline 2>/dev/null | tr '\0' ' '
+      register: admin_port_owner
+      changed_when: false
+      failed_when: false
+
+    - name: Print AdminServer port check result
+      ansible.builtin.debug:
+        msg: |
+          === AdminServer Port Check ===
+          Host            : {{ ansible_hostname }}
+          Port            : {{ wcc_admin_port | default('7001') }}
+          Listening (ss)  : {{ 'YES' if admin_port_ss.rc == 0 else 'NO' }}
+          Reachable       : {{ 'YES' if admin_port_connect is not failed and admin_port_connect.elapsed is defined else 'NO' }}
+          Response time   : {{ admin_port_connect.elapsed | default('N/A') }}s
+          Process         : {{ admin_port_owner.stdout | default('N/A') | trim }}
+
+          --- ss output ---
+          {{ admin_port_ss.stdout if admin_port_ss.rc == 0 else admin_port_netstat.stdout | default('Port not found in ss or netstat') }}
+
+
+

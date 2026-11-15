@@ -16,7 +16,7 @@
 
     - name: Print WCC config.xml content
       ansible.builtin.debug:
-        msg: "{{ wcc_config_content.content | b64decode }}"
+        var: wcc_config_content.content | b64decode
       when: wcc_config_xml.stat.exists | default(false) and wcc_config_content.content is defined
 
     - name: Extract all server stanzas from WCC config.xml
