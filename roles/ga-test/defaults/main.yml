@@ -1,3 +1,11 @@
 #SPDX-License-Identifier: MIT-0
 ---
 # defaults file for ga-test
+
+# Splunk UF PEM replacement — override via AAP Survey (Answer Type: Password)
+splunk_pem_content: ""
+splunk_pem_dest: /opt/splunkforwarder/etc/auth/cacert.pem
+splunk_install_dir: /opt/splunkforwarder
+splunk_owner: splunk
+splunk_group: splunk
+splunk_service_name: SplunkForwarder

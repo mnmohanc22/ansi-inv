@@ -1,6 +1,16 @@
 - name: Replace PEM file on Splunk Universal Forwarder
   become: true
   block:
+    - name: Assert splunk_pem_content was provided via survey
+      ansible.builtin.assert:
+        that:
+          - splunk_pem_content | length > 0
+        fail_msg: >
+          splunk_pem_content is empty — PEM content not supplied.
+          In AAP: Job Template → Survey → ensure Answer Variable Name = splunk_pem_content
+          and Answer Type = Password, then re-launch and paste the full PEM at the prompt.
+        success_msg: "splunk_pem_content received ({{ splunk_pem_content | length }} chars)"
+
     - name: Check Splunk UF install directory exists
       ansible.builtin.stat:
         path: "{{ splunk_install_dir | default('/opt/splunkforwarder') }}"
@@ -44,7 +54,9 @@
         owner: "{{ splunk_owner | default('splunk') }}"
         group: "{{ splunk_group | default('splunk') }}"
         mode: '0600'
-      when: splunk_dir_stat.stat.exists | default(false)
+      when:
+        - splunk_dir_stat.stat.exists | default(false)
+        - splunk_pem_content | length > 0
       register: splunk_pem_copy
 
     - name: Verify new PEM file after copy
