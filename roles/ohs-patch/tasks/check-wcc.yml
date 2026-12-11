@@ -14,9 +14,33 @@
       when: wcc_config_xml.stat.exists | default(false)
       failed_when: false
 
+    - name: Save WCC config.xml as pretty-printed XML to local file
+      ansible.builtin.shell: |
+        python3 -c "
+        import xml.dom.minidom, sys
+        raw = sys.stdin.read()
+        print(xml.dom.minidom.parseString(raw).toprettyxml(indent='  '))
+        " <<'XMLEOF'
+        {{ wcc_config_content.content | b64decode }}
+        XMLEOF
+      args:
+        executable: /bin/bash
+      register: wcc_config_pretty
+      delegate_to: localhost
+      changed_when: false
+      failed_when: false
+      when: wcc_config_xml.stat.exists | default(false) and wcc_config_content.content is defined
+
+    - name: Write pretty-printed config.xml to local file
+      ansible.builtin.copy:
+        content: "{{ wcc_config_pretty.stdout }}"
+        dest: "/tmp/{{ inventory_hostname }}_wcc_config.xml"
+      delegate_to: localhost
+      when: wcc_config_xml.stat.exists | default(false) and wcc_config_pretty.stdout | default('') | length > 0
+
     - name: Print WCC config.xml content
       ansible.builtin.debug:
-        var: wcc_config_content.content | b64decode
+        msg: "{{ wcc_config_content.content | b64decode }}"
       when: wcc_config_xml.stat.exists | default(false) and wcc_config_content.content is defined
 
     - name: Extract all server stanzas from WCC config.xml

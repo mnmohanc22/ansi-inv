@@ -1,0 +1,99 @@
+- name: Replace PEM file on Splunk Universal Forwarder
+  become: true
+  block:
+    - name: Check Splunk UF install directory exists
+      ansible.builtin.stat:
+        path: "{{ splunk_install_dir | default('/opt/splunkforwarder') }}"
+      register: splunk_dir_stat
+      failed_when: false
+
+    - name: Check existing PEM file
+      ansible.builtin.stat:
+        path: "{{ splunk_pem_dest | default('/opt/splunkforwarder/etc/auth/cacert.pem') }}"
+      register: splunk_pem_stat
+      failed_when: false
+
+    - name: Print PEM file status before replacement
+      ansible.builtin.debug:
+        msg: |
+          === Splunk UF PEM File — Before ===
+          Host            : {{ inventory_hostname }}
+          Install Dir     : {{ splunk_install_dir | default('/opt/splunkforwarder') }}
+          Install Exists  : {{ splunk_dir_stat.stat.exists | default(false) }}
+          PEM Path        : {{ splunk_pem_dest | default('/opt/splunkforwarder/etc/auth/cacert.pem') }}
+          PEM Exists      : {{ splunk_pem_stat.stat.exists | default(false) }}
+          PEM Size        : {{ splunk_pem_stat.stat.size | default('N/A') }}
+          PEM Owner       : {{ splunk_pem_stat.stat.pw_name | default('N/A') }}
+          PEM Mode        : {{ splunk_pem_stat.stat.mode | default('N/A') }}
+
+    - name: Backup existing PEM file
+      ansible.builtin.copy:
+        src: "{{ splunk_pem_dest | default('/opt/splunkforwarder/etc/auth/cacert.pem') }}"
+        dest: "{{ splunk_pem_dest | default('/opt/splunkforwarder/etc/auth/cacert.pem') }}.bak"
+        remote_src: true
+        owner: "{{ splunk_owner | default('splunk') }}"
+        group: "{{ splunk_group | default('splunk') }}"
+        mode: '0600'
+      when: splunk_pem_stat.stat.exists | default(false)
+
+    - name: Copy new PEM file to Splunk UF
+      ansible.builtin.copy:
+        # splunk_pem_content supplied via AAP Survey (Answer Type: Password)
+        content: "{{ splunk_pem_content }}"
+        dest: "{{ splunk_pem_dest | default('/opt/splunkforwarder/etc/auth/cacert.pem') }}"
+        owner: "{{ splunk_owner | default('splunk') }}"
+        group: "{{ splunk_group | default('splunk') }}"
+        mode: '0600'
+      when: splunk_dir_stat.stat.exists | default(false)
+      register: splunk_pem_copy
+
+    - name: Verify new PEM file after copy
+      ansible.builtin.shell: |
+        stat --format="%n  owner=%U  group=%G  perms=%A  size=%s" \
+          "{{ splunk_pem_dest | default('/opt/splunkforwarder/etc/auth/cacert.pem') }}"
+      register: splunk_pem_after
+      changed_when: false
+      failed_when: false
+
+    - name: Print PEM file status after copy
+      ansible.builtin.debug:
+        msg: |
+          === Splunk UF PEM File — After Copy ===
+          {{ splunk_pem_after.stdout | default('N/A') }}
+          Changed : {{ splunk_pem_copy.changed | default(false) }}
+
+    - name: Check Splunk UF service state before restart
+      ansible.builtin.systemd:
+        name: "{{ splunk_service_name | default('SplunkForwarder') }}"
+      register: splunk_before_restart
+      failed_when: false
+
+    - name: Restart Splunk UF service
+      ansible.builtin.systemd:
+        name: "{{ splunk_service_name | default('SplunkForwarder') }}"
+        state: restarted
+      register: splunk_restart
+      when:
+        - splunk_pem_copy.changed | default(false)
+        - splunk_before_restart.status.ActiveState | default('') == 'active'
+
+    - name: Wait for Splunk UF service to become active
+      ansible.builtin.systemd:
+        name: "{{ splunk_service_name | default('SplunkForwarder') }}"
+      register: splunk_after_restart
+      retries: 6
+      delay: 5
+      until: splunk_after_restart.status.ActiveState == 'active'
+      when: splunk_restart.changed | default(false)
+      failed_when: false
+
+    - name: Print Splunk UF restart result
+      ansible.builtin.debug:
+        msg: |
+          === Splunk UF Restart Result ===
+          Host        : {{ inventory_hostname }}
+          Service     : {{ splunk_service_name | default('SplunkForwarder') }}
+          Before      : {{ splunk_before_restart.status.ActiveState | default('N/A') }}
+          After       : {{ splunk_after_restart.status.ActiveState | default('skipped - no restart needed') }}
+          PID         : {{ splunk_after_restart.status.MainPID | default('N/A') }}
+          Status      : {{ 'SUCCESS' if splunk_after_restart.status.ActiveState | default('') == 'active' else 'CHECK SERVICE LOGS' }}
