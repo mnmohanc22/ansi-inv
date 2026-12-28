@@ -1,3 +1,5 @@
+
+
 - name: Check Docker installation on RHEL
   become: true
   block:
@@ -117,6 +119,35 @@
           containerd dir size  : {{ containerd_du.stdout | default('N/A') }}
           Docker data dir      : {{ docker_data_dir.stdout | default('/var/lib/docker') | trim }}
           Docker data dir size : {{ docker_du.stdout | default('N/A') }}
+
+- name: Ensure zstd package is installed
+  become: true
+  block:
+    - name: Check if zstd package is installed
+      ansible.builtin.command: rpm -q zstd
+      register: zstd_rpm
+      changed_when: false
+      failed_when: false
+
+    - name: Install zstd with dnf
+      ansible.builtin.dnf:
+        name: zstd
+        state: present
+      register: zstd_install
+      when: zstd_rpm.rc != 0
+
+    - name: Print Install zstd with dnf output
+      ansible.builtin.debug:
+        msg: |
+          === zstd dnf install ===
+          changed : {{ zstd_install.changed | default(false) }}
+          msg     : {{ zstd_install.msg | default('') }}
+          results : {{ zstd_install.results | default([]) | join(', ') }}
+      when: zstd_install is not skipped
+
+    - name: Print zstd status
+      ansible.builtin.debug:
+        msg: "zstd: {{ zstd_rpm.stdout if zstd_rpm.rc == 0 else 'not installed -> installed with dnf' }}"
 
 - name: Install Docker CE on RHEL
   become: true

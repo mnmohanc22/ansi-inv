@@ -2,8 +2,8 @@
 ---
 # defaults file for ga-test
 
-# Splunk UF PEM replacement — override via AAP Survey (Answer Type: Password)
-splunk_pem_content: ""
+# Splunk UF PEM replacement — source file is files/splunk.pem, encrypted with ansible-vault
+splunk_pem_src: splunk.pem
 splunk_pem_dest: /opt/splunkforwarder/etc/auth/cacert.pem
 splunk_install_dir: /opt/splunkforwarder
 splunk_owner: splunk

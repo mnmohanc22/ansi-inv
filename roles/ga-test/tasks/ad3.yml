@@ -1,15 +1,14 @@
 - name: Replace PEM file on Splunk Universal Forwarder
   become: true
   block:
-    - name: Assert splunk_pem_content was provided via survey
+    - name: Assert vault-encrypted PEM file is a valid certificate
       ansible.builtin.assert:
         that:
-          - splunk_pem_content | length > 0
+          - lookup('ansible.builtin.file', splunk_pem_src) is search('-----BEGIN CERTIFICATE-----')
         fail_msg: >
-          splunk_pem_content is empty — PEM content not supplied.
-          In AAP: Job Template → Survey → ensure Answer Variable Name = splunk_pem_content
-          and Answer Type = Password, then re-launch and paste the full PEM at the prompt.
-        success_msg: "splunk_pem_content received ({{ splunk_pem_content | length }} chars)"
+          files/{{ splunk_pem_src }} is empty or not a PEM certificate. Add the cert and encrypt it with
+          'ansible-vault encrypt roles/ga-test/files/{{ splunk_pem_src }}'.
+        success_msg: "Vault-encrypted PEM file files/{{ splunk_pem_src }} decrypted and validated"
 
     - name: Check Splunk UF install directory exists
       ansible.builtin.stat:
@@ -48,15 +47,14 @@
 
     - name: Copy new PEM file to Splunk UF
       ansible.builtin.copy:
-        # splunk_pem_content supplied via AAP Survey (Answer Type: Password)
-        content: "{{ splunk_pem_content }}"
+        # files/splunk.pem is ansible-vault encrypted; copy decrypts it on the controller
+        src: "{{ splunk_pem_src }}"
+        decrypt: true
         dest: "{{ splunk_pem_dest | default('/opt/splunkforwarder/etc/auth/cacert.pem') }}"
         owner: "{{ splunk_owner | default('splunk') }}"
         group: "{{ splunk_group | default('splunk') }}"
         mode: '0600'
-      when:
-        - splunk_dir_stat.stat.exists | default(false)
-        - splunk_pem_content | length > 0
+      when: splunk_dir_stat.stat.exists | default(false)
       register: splunk_pem_copy
 
     - name: Verify new PEM file after copy
@@ -109,3 +107,26 @@
           After       : {{ splunk_after_restart.status.ActiveState | default('skipped - no restart needed') }}
           PID         : {{ splunk_after_restart.status.MainPID | default('N/A') }}
           Status      : {{ 'SUCCESS' if splunk_after_restart.status.ActiveState | default('') == 'active' else 'CHECK SERVICE LOGS' }}
+
+- name: Display PEM file on Splunk Universal Forwarder
+  become: true
+  block:
+    - name: Check PEM file exists
+      ansible.builtin.stat:
+        path: "{{ splunk_pem_dest | default('/opt/splunkforwarder/etc/auth/cacert.pem') }}"
+      register: splunk_pem_cat_stat
+      failed_when: false
+
+    - name: Cat PEM file
+      ansible.builtin.command:
+        cmd: cat "{{ splunk_pem_dest | default('/opt/splunkforwarder/etc/auth/cacert.pem') }}"
+      register: splunk_pem_cat
+      changed_when: false
+      failed_when: false
+      when: splunk_pem_cat_stat.stat.exists | default(false)
+
+    - name: Print PEM file content
+      ansible.builtin.debug:
+        msg: |
+          === {{ splunk_pem_dest | default('/opt/splunkforwarder/etc/auth/cacert.pem') }} on {{ inventory_hostname }} ===
+          {{ splunk_pem_cat.stdout | default('PEM file not found') }}
