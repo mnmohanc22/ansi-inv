@@ -1,0 +1,76 @@
+- name: Check port connectivity to Elastic Cloud endpoint(s)
+  block:
+    - name: Resolve Elastic Cloud endpoint in DNS
+      ansible.builtin.command: "getent hosts {{ item.host }}"
+      loop: "{{ elastic_cloud_endpoints }}"
+      loop_control:
+        label: "{{ item.host }}"
+      register: elastic_dns
+      changed_when: false
+      failed_when: false
+
+    - name: Check TCP port is reachable
+      ansible.builtin.wait_for:
+        host: "{{ item.host }}"
+        port: "{{ item.port }}"
+        state: started
+        timeout: "{{ elastic_connect_timeout }}"
+      loop: "{{ elastic_cloud_endpoints }}"
+      loop_control:
+        label: "{{ item.host }}:{{ item.port }}"
+      register: elastic_port
+      ignore_errors: true  # keep .failed set so the summary and fail task can see it
+
+    - name: Check HTTPS response (401 = reachable, auth required)
+      ansible.builtin.uri:
+        url: "https://{{ item.host }}:{{ item.port }}/"
+        method: GET
+        validate_certs: "{{ elastic_validate_certs }}"
+        timeout: "{{ elastic_connect_timeout }}"
+        status_code: [200, 401]
+      loop: "{{ elastic_cloud_endpoints }}"
+      loop_control:
+        label: "{{ item.host }}:{{ item.port }}"
+      register: elastic_https
+      failed_when: false
+
+    - name: Print Elastic Cloud connectivity results
+      ansible.builtin.debug:
+        msg: |
+          === Elastic Cloud connectivity from {{ inventory_hostname }} ===
+          Endpoint : {{ item.0.item.host }}:{{ item.0.item.port }}
+          DNS      : {{ (item.0.stdout.split() | first) if item.0.rc == 0 else 'FAILED (cannot resolve)' }}
+          TCP port : {{ 'OPEN' if not (item.1.failed | default(false)) else 'FAILED - ' ~ (item.1.msg | default('unreachable')) }}
+          HTTPS    : {{ item.2.status | default('N/A') }} {{ '(OK)' if item.2.status | default(0) in [200, 401] else ('- reached Elastic Cloud, but no deployment at this endpoint (check the host)' if item.2.status | default(0) == 404 else '- ' ~ (item.2.msg | default('no response'))) }}
+      loop: "{{ elastic_dns.results | zip(elastic_port.results, elastic_https.results) | list }}"
+      loop_control:
+        label: "{{ item.0.item.host }}:{{ item.0.item.port }}"
+
+    - name: Fail if any Elastic Cloud endpoint is unreachable
+      ansible.builtin.fail:
+        msg: >-
+          Port check failed for:
+          {% for r in elastic_port.results if r.failed | default(false) %}{{ r.item.host }}:{{ r.item.port }}{{ ', ' if not loop.last }}{% endfor %}
+      when:
+        - elastic_fail_on_unreachable | bool
+        - elastic_port.results | selectattr('failed', 'defined') | selectattr('failed') | list | length > 0
+
+
+
+
+- name: Simple port check to a URL
+  vars:
+    url_host: "{{ port_check_url | urlsplit('hostname') }}"
+    url_port: "{{ port_check_url | urlsplit('port') or (443 if (port_check_url | urlsplit('scheme')) == 'https' else 80) }}"
+  block:
+    - name: Check port is open for {{ port_check_url }}
+      ansible.builtin.wait_for:
+        host: "{{ url_host }}"
+        port: "{{ url_port | int }}"
+        timeout: "{{ port_check_timeout }}"
+      register: url_port_check
+      ignore_errors: true
+
+    - name: Print URL port check result
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} -> {{ url_host }}:{{ url_port }} : {{ 'OPEN' if url_port_check is succeeded else 'FAILED - ' ~ url_port_check.msg }}"

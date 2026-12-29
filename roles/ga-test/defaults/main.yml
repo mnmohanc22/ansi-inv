@@ -9,3 +9,24 @@ splunk_install_dir: /opt/splunkforwarder
 splunk_owner: splunk
 splunk_group: splunk
 splunk_service_name: SplunkForwarder
+
+# Elastic Cloud connectivity check (tasks/ad4.yml)
+# Replace the host with your deployment's Elasticsearch endpoint (Elastic Cloud console -> deployment -> Copy endpoint).
+elastic_cloud_endpoints:
+  - host: my-deployment.es.us-east-1.aws.found.io
+    port: 443
+#  - host: my-deployment.es.us-east-1.aws.found.io
+#    port: 9243
+elastic_connect_timeout: 10
+elastic_validate_certs: true
+elastic_fail_on_unreachable: false
+
+# Generic endpoint port check (tasks/ad4.yml, second block). Add hosts and ports as needed.
+port_check_endpoints:
+  - host: my-endpoint.example.com
+    ports: [443]
+port_check_timeout: 5
+port_check_fail_on_unreachable: false
+
+# Simple URL port check (tasks/ad4.yml, third block)
+port_check_url: https://my-endpoint.example.com
